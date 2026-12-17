@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d0b14">
+  <meta name="description" content="Huyết Nguyệt — Ma Sói trực tuyến, 50 vai, chơi với bạn bè và bot.">
+  <title>Huyết Nguyệt · Ma Sói</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/client.js"></script>
+</head>
+<body>
+  <canvas id="landscape" aria-hidden="true"></canvas>
+  <div id="alarm" aria-hidden="true"></div>
+  <header class="mast">
+    <a href="/" class="brand"><span aria-hidden="true">◕</span> HUYẾT NGUYỆT</a>
+    <span id="connection" class="badge">Đang khởi tạo</span>
+    <button id="unlock" type="button">Bật âm thanh</button>
+    <button id="logout" type="button" hidden>Đăng xuất</button>
+  </header>
+
+  <main>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <noscript><p class="panel">Trò chơi cần JavaScript để kết nối máy chủ.</p></noscript>
+
+    <section id="loginPanel" class="panel hero">
+      <p class="eyebrow">THE BLOOD MOON</p>
+      <h1>Đêm nay, làng sẽ tin ai?</h1>
+      <p>Ma Sói trực tuyến · 50 vai · Chơi cùng bạn bè hoặc leo Rank với Bot.</p>
+      <p id="cachedProfile" class="muted"></p>
+      <form id="auth" class="stack">
+        <label>Tài khoản <input name="handle" required minlength="3" maxlength="24"
+          pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autocapitalize="none"></label>
+        <label>Tên hiển thị khi đăng ký <input name="nickname" maxlength="32" autocomplete="nickname"></label>
+        <label>Mật khẩu <input name="password" type="password" required minlength="12"
+          maxlength="128" autocomplete="current-password"></label>
+        <div class="row">
+          <button class="primary" type="submit" value="login">Đăng nhập</button>
+          <button type="submit" value="register">Tạo tài khoản</button>
+        </div>
+      </form>
+    </section>
+
+    <div id="app" hidden>
+      <section id="home" class="panel">
+        <h2>Cổng làng</h2>
+        <div class="row">
+          <button id="create" class="primary" type="button">Tạo phòng Custom</button>
+          <button id="solo" type="button">Tạo phòng Solo Ranked</button>
+          <label id="sandboxLabel" class="tick" hidden><input id="sandbox" type="checkbox"> Phòng thử nghiệm</label>
+        </div>
+        <form id="join" class="row">
+          <label>Mã phòng <input id="joinCode" required maxlength="6" minlength="6"
+            pattern="[A-Za-z0-9]{6}" autocomplete="off" autocapitalize="characters"></label>
+          <button type="submit">Vào phòng</button>
+        </form>
+        <div class="row"><h3>Phòng công khai</h3><button id="refresh" type="button">Làm mới</button></div>
+        <ul id="roomList" class="plain"></ul>
+      </section>
+
+      <section id="roomPanel" class="panel" hidden>
+        <h2 id="roomTitle">Phòng</h2>
+        <p id="roomMembers" class="muted"></p>
+        <div class="row">
+          <button id="copy" type="button">Copy link mời</button>
+          <button id="leave" type="button">Rời phòng</button>
+          <button id="start" class="primary" type="button">Bắt đầu</button>
+        </div>
+        <details id="settings" open>
+          <summary>Luật phòng và bộ bài</summary>
+          <form id="roomForm" class="stack">
+            <div class="grid four">
+              <label>Số ghế <input name="max" type="number" min="5" max="30" required></label>
+              <label>Đêm (giây) <input name="night" type="number" min="25" max="45" required></label>
+              <label>Thảo luận (giây) <input name="discussion" type="number" min="60" max="150" required></label>
+              <label>Bỏ phiếu (giây) <input name="voting" type="number" min="25" max="40" required></label>
+            </div>
+            <div class="row">
+              <label>Bộ bài <select name="preset">
+                <option value="classic">Cổ điển</option><option value="blood_moon">Huyết Nguyệt</option>
+              </select></label>
+              <label class="tick"><input name="listed" type="checkbox"> Công khai</label>
+              <label class="tick"><input name="uniqueSpecials" type="checkbox"> Vai đặc biệt không trùng</label>
+              <label class="tick"><input id="manual" type="checkbox"> Tự chọn thẻ</label>
+            </div>
+            <div id="deckEditor" hidden>
+              <div class="row">
+                <label>Thẻ vai <select id="rolePicker"></select></label>
+                <button id="addCard" type="button">Thêm thẻ</button>
+              </div>
+              <p id="deckCount"></p>
+              <ul id="deck" class="chips plain"></ul>
+            </div>
+            <button type="submit">Lưu luật phòng</button>
+          </form>
+          <div class="row">
+            <label>Độ khó Bot <select id="difficulty">
+              <option value="easy">Dễ — Tập sự</option><option value="normal" selected>Trung bình — Dân làng</option>
+              <option value="hard">Khó — Cao thủ</option><option value="nightmare">Ác Mộng — Siêu trí tuệ</option>
+            </select></label>
+            <button id="addBot" type="button">Thêm Bot</button>
+          </div>
+          <ul id="bots" class="chips plain"></ul>
+        </details>
+      </section>
+
+      <section id="game" hidden>
+        <section id="clock" class="panel clock">
+          <div class="row split"><h2 id="phase">Trận đấu</h2><span id="seconds" aria-label="Số giây còn lại">—</span></div>
+          <div id="progress" class="progress" role="progressbar" aria-label="Thời gian còn lại"
+               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="bar"></span></div>
+          <p id="phaseHint" class="muted"></p>
+        </section>
+        <div class="board">
+          <section class="panel">
+            <h2>Thẻ số phận</h2>
+            <div id="card" class="role-card">
+              <div class="rotor">
+                <div class="face seal" aria-hidden="true">◈<small>HUYẾT NGUYỆT</small></div>
+                <div class="face reveal">
+                  <h3 id="roleName"></h3><p id="roleDescription"></p><p id="roleDetail"></p>
+                  <strong id="deathStamp" class="stamp" hidden></strong>
+                </div>
+              </div>
+            </div>
+            <h3>Ghế trong làng</h3>
+            <ul id="roster" class="roster plain"></ul>
+            <div class="row">
+              <button id="early" type="button" hidden>Bỏ phiếu sớm</button>
+              <button id="abstain" type="button" hidden>Bỏ phiếu trắng</button>
+            </div>
+            <p id="voteInfo" class="muted"></p>
+            <fieldset id="powers"><legend>Kỹ năng</legend><div id="actions"></div></fieldset>
+          </section>
+
+          <section class="panel">
+            <h2>Quảng trường</h2>
+            <div class="row">
+              <label>Kênh <select id="channel"></select></label>
+              <label id="peerLabel" hidden>Người nhận <select id="peer"></select></label>
+            </div>
+            <div id="feed" class="scroll feed" role="log" aria-live="polite"></div>
+            <form id="chatForm" class="stack">
+              <p id="reply" hidden></p>
+              <div id="quick" class="row"></div>
+              <div class="row">
+                <input id="chatText" class="grow" aria-label="Nội dung tin nhắn" maxlength="400"
+                  placeholder="Tin nhắn… dùng @số để nhắc tên" autocomplete="off">
+                <button id="send" type="submit">Gửi</button>
+              </div>
+            </form>
+            <details open>
+              <summary>Mic và giọng nói</summary>
+              <div class="row">
+                <button id="mic" type="button">Vào kênh với Mic</button>
+                <button id="listen" type="button">Chỉ nghe</button>
+                <label class="tick"><input id="ptt" type="checkbox" checked> Nhấn để nói (V)</label>
+                <button id="talk" type="button" disabled>Giữ để nói</button>
+              </div>
+              <p id="voiceStatus" class="muted"></p>
+              <div id="voicePeers"></div>
+            </details>
+            <details open>
+              <summary>Di thư và ghi chép</summary>
+              <form id="will" class="stack">
+                <textarea id="willText" aria-label="Di thư" maxlength="600" rows="3"></textarea>
+                <label id="willRecipientLabel" hidden>Người nhận riêng <select id="willRecipient"></select></label>
+                <button id="willSave" type="submit">Lưu di thư lên server</button>
+              </form>
+              <label>Sổ tay riêng trên thiết bị <textarea id="notes" maxlength="4000" rows="3"></textarea></label>
+            </details>
+          </section>
+        </div>
+        <section class="panel">
+          <h2 id="journalTitle">Nhật ký và báo cáo</h2>
+          <ul id="journal" class="scroll plain"></ul>
+        </section>
+      </section>
+
+      <section class="panel">
+        <h2 id="profile"></h2>
+        <p id="wallet"></p>
+        <p id="inventory" class="muted"></p>
+        <details><summary>Biểu đồ và lịch sử Rank</summary><div id="history"></div></details>
+        <details><summary>Bảng xếp hạng và cửa hàng</summary>
+          <div class="row">
+            <button id="leaderboard" type="button">Tải Top 100</button>
+            <button id="shopButton" type="button">Mở cửa hàng</button>
+          </div>
+          <ol id="leaders" class="scroll"></ol>
+          <div id="shop"></div>
+        </details>
+      </section>
+
+      <details id="admin" class="panel" hidden>
+        <summary>Bảng điều khiển Trọng tài</summary>
+        <p>Thao tác trận chỉ áp dụng cho phòng thử nghiệm do bạn sở hữu. Nội dung chat riêng và Mic không xuất hiện ở đây.</p>
+        <form id="adminForm" class="stack">
+          <div class="grid four">
+            <label>Lệnh <select name="op" id="op"></select></label>
+            <label data-for="room">Mã phòng <input name="room" maxlength="6" placeholder="Phòng hiện tại"></label>
+            <label data-for="target">ID người chơi <input name="target" list="adminTargets" maxlength="48"></label>
+            <label data-for="role">Vai mới <select name="role" id="adminRole"></select></label>
+            <label data-for="effect">Hiệu ứng <select name="effect"><option value="lightning">Sét</option><option value="wolf">Vết cào</option></select></label>
+            <label data-for="delta">Chênh lệch phiếu <input name="delta" type="number" min="-30" max="30" value="0"></label>
+            <label data-for="wallet">RP <input name="rp" type="number" min="-10000" max="10000" value="0"></label>
+            <label data-for="wallet">Vàng <input name="gold" type="number" min="-10000" max="10000" value="0"></label>
+            <label data-for="enabled">Trạng thái <select name="enabled"><option value="true">Bật</option><option value="false">Tắt</option></select></label>
+          </div>
+          <datalist id="adminTargets"></datalist>
+          <label data-for="text">Thông báo <input name="text" maxlength="250"></label>
+          <label data-for="reason">Lý do <input name="reason" maxlength="160"></label>
+          <button type="submit">Thực thi</button>
+        </form>
+        <pre id="adminOutput" class="scroll" aria-live="polite"></pre>
+      </details>
+    </div>
+
+    <details class="panel">
+      <summary>Âm lượng</summary>
+      <div class="row">
+        <label>Nhạc nền <input id="bgm" type="range" min="0" max="1" step=".01"></label>
+        <label>Hiệu ứng <input id="sfx" type="range" min="0" max="1" step=".01"></label>
+        <label>Giọng nói <input id="voiceGain" type="range" min="0" max="1" step=".01"></label>
+        <label class="tick"><input id="mute" type="checkbox"> Tắt toàn bộ âm thanh phát ra</label>
+      </div>
+    </details>
+  </main>
+</body>
+</html>

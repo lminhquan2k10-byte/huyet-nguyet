@@ -1,0 +1,22 @@
+{
+  "name": "huyet-nguyet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Huyết Nguyệt — Ma Sói trực tuyến Dark Fantasy Pixel Art",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/*.test.js",
+    "verify": "npm run check && npm test && node --check roles.js && node --check aiBot.js && node --check storage.js && node --check server.js && node --check public/client.js && node --check public/audio.js && node --check public/scene.js && node --check public/voice.js",
+    "backup": "node scripts/backup-db.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "socket.io": "^4.8.1"
+  }
+}

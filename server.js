@@ -5,7 +5,7 @@ import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { Match, PHASE as F, STEP, ROLES } from "./roles.js";
-import { AIBot, rankFor, difficultyForRank, foldVietnamese } from "./aiBot.js";
+import { AIBot, rankFor, difficultyForRank, foldVietnamese, pickUniqueBotName } from "./aiBot.js";
 import { openStore, passwordHash, passwordMatches } from "./storage.js";
 
 const env = process.env;
@@ -179,6 +179,7 @@ async function login(req, res, register) {
   } finally { scryptJobs--; }
 }
 
+app.get("/api/roles", api(() => ROLES));
 app.post("/api/register", api((q, s) => login(q, s, true)));
 app.post("/api/login", api((q, s) => login(q, s, false)));
 app.get("/api/me", api((q) => publicUser(auth(q))));
@@ -288,8 +289,26 @@ function roomEmit(r, event, data) {
 const lobbyUpdate = (r) => roomEmit(r, "room:update", roomView(r));
 const roomOf = (id) => rooms.get(location.get(id));
 
+function clearBotTimers(r) {
+  if (!r?.botTimers) return;
+  for (const timer of r.botTimers) clearTimeout(timer);
+  r.botTimers.clear();
+}
+
+function scheduleBotTask(r, phaseId, delayMs, fn) {
+  if (!r.botTimers) r.botTimers = new Set();
+  const wait = Math.max(1200, Number(delayMs) || 2500);
+  const timer = setTimeout(() => {
+    r.botTimers.delete(timer);
+    if (rooms.get(r.code) !== r || !r.game || r.game.phaseId !== phaseId || r.frozen !== null) return;
+    botTry(fn);
+  }, wait);
+  r.botTimers.add(timer);
+}
+
 function closeRoom(r, reason) {
   clearTimeout(r.timeout);
+  clearBotTimers(r);
   roomEmit(r, "room:closed", { code: r.code, reason });
   for (const id of r.members.keys()) if (location.get(id) === r.code) location.delete(id);
   rooms.delete(r.code);
@@ -304,7 +323,9 @@ function addMember(r, u) {
 function addBot(r, difficulty) {
   need(DIFF.has(difficulty) && r.members.size < r.options.max, "CANNOT_ADD_BOT");
   const id = `bot_${randomBytes(8).toString("hex")}`;
-  r.members.set(id, { id, name: `Linh Hồn ${++r.botNumber}`, bot: true, difficulty });
+  const usedNames = new Set([...r.members.values()].map((m) => m.name));
+  const botName = pickUniqueBotName(usedNames);
+  r.members.set(id, { id, name: botName, bot: true, difficulty });
   return id;
 }
 
@@ -385,13 +406,17 @@ function allStates(r) {
   for (const id of r.members.keys()) personalState(r, sockets.get(id));
 }
 function phaseChanged(r) {
+  clearBotTimers(r);
   r.frozen = null;
   r.duration = duration(r);
   r.due = r.duration ? now() + r.duration : null;
   r.chat.length = 0;
   r.turns.clear();
+  let stagger = 0;
   for (const id of r.brains.keys()) {
-    r.turns.set(id, now() + Math.min(Math.max(250, r.duration - 700), randomInt(500, 3800)));
+    stagger += randomInt(1400, 3200);
+    const maxDelay = Math.max(1500, r.duration - 2500);
+    r.turns.set(id, now() + Math.min(maxDelay, stagger));
   }
   allStates(r);
   voiceUpdate(r, true);
@@ -417,7 +442,7 @@ function start(r, u) {
   r.game = new RefereeMatch({ players, deck, uniqueSpecials: r.options.uniqueSpecials });
   r.matchId = uid();
   r.brains = new Map(players.filter((p) => p.bot).map((p) =>
-    [p.id, new AIBot({ id: p.id, difficulty: p.difficulty })]));
+    [p.id, new AIBot({ id: p.id, name: p.name, difficulty: p.difficulty })]));
   r.activity = new Map(players.map((p) => [p.id, new Set()]));
   lobbyUpdate(r);
   phaseChanged(r);
@@ -502,17 +527,27 @@ function chat(r, id, d, react = true) {
     });
   }
 
-  if (react) for (const target of recipients) {
-    const brain = r.brains.get(target);
-    if (!brain || r.chatMuted.has(target) || m.phaseId !== d.phaseId) continue;
-    const response = brain.receive(message, m.viewFor(target, brain.cursor), Date.now());
-    if (!response) continue;
-    if (response.vote && r.frozen === null) {
-      botTry(() => apply(r, target, "vote", { phaseId: d.phaseId, targetId: response.vote }));
+  if (react) {
+    const currentPhaseId = m.phaseId;
+    let replyStagger = 0;
+    for (const target of recipients) {
+      const brain = r.brains.get(target);
+      if (!brain || r.chatMuted.has(target) || m.phaseId !== currentPhaseId) continue;
+      const response = brain.receive(message, m.viewFor(target, brain.cursor), Date.now());
+      if (!response) continue;
+      const thinkMs = (response.delayMs ?? randomInt(3200, 7500)) + replyStagger;
+      replyStagger += randomInt(1800, 3500);
+      scheduleBotTask(r, currentPhaseId, thinkMs, () => {
+        if (response.text) {
+          chat(r, target, {
+            phaseId: currentPhaseId, channel, peerId: id, replyTo: message.id, text: response.text,
+          }, false);
+        }
+        if (response.vote && r.frozen === null) {
+          apply(r, target, "vote", { phaseId: currentPhaseId, targetId: response.vote });
+        }
+      });
     }
-    if (response.text) botTry(() => chat(r, target, {
-      phaseId: d.phaseId, channel, peerId: id, text: response.text,
-    }, false));
   }
   return { id: message.id };
 }
@@ -662,8 +697,11 @@ function runBots(r, t) {
     botTry(() => {
       for (const move of brain.plan(m.viewFor(id, brain.cursor))) {
         if (m.phaseId !== phaseId) break;
-        if (move.kind === "chat") chat(r, id, move.data, false);
-        else apply(r, id, move.kind, move.data);
+        const wait = move.delayMs ?? (move.kind === "chat" ? randomInt(3200, 7500) : randomInt(1200, 3200));
+        scheduleBotTask(r, phaseId, wait, () => {
+          if (move.kind === "chat") chat(r, id, move.data, false);
+          else apply(r, id, move.kind, move.data);
+        });
       }
     });
   }
@@ -911,7 +949,7 @@ io.on("connection", (s) => {
     const r = { code, owner: id, mode, sandbox, game: null,
       options: mode === "solo_ranked" ? options({ max: 7, listed: false }) : options(d.options),
       members: new Map(), ejected: new Set(), chatMuted: new Set(), micMuted: new Set(),
-      botNumber: 0, frozen: null, due: null, chat: [], turns: new Map() };
+      botNumber: 0, frozen: null, due: null, chat: [], turns: new Map(), botTimers: new Set() };
     rooms.set(code, r);
     addMember(r, u);
     return roomView(r);
@@ -1022,7 +1060,10 @@ const loop = setInterval(() => {
 server.listen(PORT, "0.0.0.0", () => console.log(`Huyết Nguyệt đang nghe cổng ${PORT}`));
 process.once("SIGTERM", () => {
   clearInterval(loop);
-  for (const r of rooms.values()) clearTimeout(r.timeout);
+  for (const r of rooms.values()) {
+    clearTimeout(r.timeout);
+    clearBotTimers(r);
+  }
   io.close(() => {});
   db.idle().finally(() => process.exit(0));
   setTimeout(() => process.exit(1), 8000).unref();

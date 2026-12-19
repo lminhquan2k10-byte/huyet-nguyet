@@ -1,463 +1,564 @@
-import { PHASE, ROLES, TEAM } from "./roles.js";
+// aiBot.js — Bộ não AI Hành vi & Hội thoại Tự nhiên (Huyết Nguyệt)
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const randInt = (lo, hi) => Math.floor(Math.random() * (hi - lo + 1)) + lo;
 
-const F = PHASE;
-const V = TEAM.VILLAGE;
-const B = TEAM.WOLVES;
-const clamp = (n, min = -100, max = 100) => Math.min(max, Math.max(min, n));
-const escapeRE = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const ref = "§(\\d{1,2})§";
+// Kho tên nhân vật tiếng Việt & Dark Fantasy tự nhiên (không trùng lặp trong phòng)
+const BOT_NAMES = [
+  "Minh Khôi", "Hoàng Bách", "Tuấn Kiệt", "Gia Huy", "Đức Anh", "Quốc Bảo", "Hải Đăng", "Nhật Minh",
+  "Khánh Linh", "Thu Hà", "Phương Anh", "Ngọc Diệp", "Bảo Trâm", "Thanh Trúc", "Tường Vy", "Mai Chi",
+  "Anh Thư", "Thảo Vy", "Lan Anh", "Hà My", "Trọng Nghĩa", "Hữu Phước", "Thành Đạt", "Trung Kiên",
+  "Văn Toàn", "Quang Hải", "Hoài Nam", "Tấn Tài", "Duy Mạnh", "Tiến Dũng", "Bích Phương", "Mỹ Tâm",
+  "Hồng Nhung", "Cẩm Ly", "Đan Trường", "Lam Trường", "Sơn Tùng", "Hoàng Dũng", "Vũ Cát Tường", "Đen Vâu",
+  "Kẻ Lữ Hành", "Người Gác Đêm", "Linh Hồn Lạc", "Bóng Ma Đỏ", "Thợ Săn Cổ", "Kẻ Bí Ẩn", "Mắt Bão", "Sương Mù"
+];
 
-export function foldVietnamese(value) {
-  return String(value ?? "").normalize("NFD").replace(/\p{M}/gu, "")
-    .toLowerCase().replace(/đ/g, "d").replace(/[ \t]+/g, " ").trim();
+const DIFFICULTIES = {
+  easy: {
+    label: "Dễ — Tập sự",
+    memoryWeight: 0.45,
+    lieDetection: 0.25,
+    persuasionResist: 0.25,
+    bluffSkill: 0.2,
+    speakChance: 0.45,
+    thinkDelayMs: [4500, 9500],
+  },
+  normal: {
+    label: "Trung bình — Dân làng",
+    memoryWeight: 0.72,
+    lieDetection: 0.55,
+    persuasionResist: 0.5,
+    bluffSkill: 0.5,
+    speakChance: 0.65,
+    thinkDelayMs: [4000, 8500],
+  },
+  hard: {
+    label: "Khó — Cao thủ",
+    memoryWeight: 0.9,
+    lieDetection: 0.82,
+    persuasionResist: 0.72,
+    bluffSkill: 0.8,
+    speakChance: 0.8,
+    thinkDelayMs: [3500, 7500],
+  },
+  nightmare: {
+    label: "Ác Mộng — Siêu trí tuệ",
+    memoryWeight: 1.0,
+    lieDetection: 0.96,
+    persuasionResist: 0.88,
+    bluffSkill: 0.95,
+    speakChance: 0.9,
+    thinkDelayMs: [3000, 6800],
+  },
+};
+
+const PERSONALITIES = [
+  "analytical",   // Điềm tĩnh, hay phân tích phiếu bầu & logic
+  "aggressive",   // Quyết liệt, hay ép cung & dẫn dắt vote
+  "cautious",     // Thận trọng, hay dò hỏi & giữ bài
+  "persuasive",   // Khéo léo, giỏi thuyết phục & lấy lòng tin
+  "humorous",     // Hài hước, bình luận tự nhiên nhưng vẫn sắc bén
+];
+
+const ROLE_ALIASES = {
+  seer: ["tiên tri", "tien tri", "soi"],
+  apprentice_seer: ["tiên tri tập sự", "tập sự"],
+  aura_seer: ["hào quang", "thầy bói"],
+  detective: ["thám tử", "tham tu"],
+  bodyguard: ["bảo vệ", "bao ve", "bác sĩ"],
+  hunter: ["thợ săn", "tho san"],
+  witch: ["phù thủy", "phu thuy"],
+  mayor: ["thị trưởng", "thi truong"],
+  elder: ["già làng", "gia lang"],
+  cupid: ["thần tình yêu", "cupid"],
+  watchman: ["gác đêm", "gac dem"],
+  priest: ["mục sư", "muc su"],
+  medium: ["đồng bóng", "cầu hồn"],
+  judge: ["phán xét", "phan xet"],
+  blacksmith: ["thợ rèn", "tho ren"],
+  pacifist: ["thổi sáo", "hòa bình"],
+  insomniac: ["mộng du", "mong du"],
+  knight: ["hiệp sĩ", "hiep si"],
+  warden: ["quản ngục", "quan nguc"],
+  martyr: ["thế thân", "chịu tội"],
+  psychic: ["tâm linh", "tam linh"],
+  exorcist: ["trừ tà", "tru ta"],
+  messenger: ["đưa tin", "dua tin"],
+  tracker: ["hoa tiêu", "theo dõi"],
+  villager: ["dân làng", "dan lang", "dân thường", "dân"],
+};
+
+export function pickUniqueBotName(usedNames = new Set()) {
+  const available = BOT_NAMES.filter((n) => !usedNames.has(n));
+  if (available.length > 0) return pick(available);
+  const base = pick(BOT_NAMES);
+  let suffix = 2;
+  while (usedNames.has(`${base} (${suffix})`)) suffix++;
+  return `${base} (${suffix})`;
 }
 
-const aliases = new Map(Object.entries(ROLES).map(([id, role]) => [foldVietnamese(role.name), id]));
-for (const [name, id] of Object.entries({
-  dan: "villager", "dan thuong": "villager", "bao ve": "guard", guard: "guard",
-  seer: "seer", "tho san": "hunter", hunter: "hunter", "tru ta": "exorcist",
-  "dong bong": "medium", "soi thuong": "wolf", "ma soi": "wolf", "thay boi": "aura",
-  "thoi sao": "peace_flute", jester: "jester", "ke chan doi": "jester",
-})) aliases.set(name, id);
-const ROLE_WORD = [...aliases.keys()].sort((a, b) => b.length - a.length).map(escapeRE).join("|");
-const roleAtStart = new RegExp(`^(${ROLE_WORD})(?=$|[^\\p{L}\\p{N}])`, "u");
-const claimPattern = new RegExp(
-  `\\b(?:toi|minh|tao|em|ta)\\s+(?:(?:chinh la|moi la|dang la|nhan vai|choi|la)\\s+)?(${ROLE_WORD})(?=$|[^\\p{L}\\p{N}])`,
-  "u",
-);
+export class BotBrain {
+  constructor({ id, name = null, difficulty = "normal", personality = null, usedNames = new Set() } = {}) {
+    this.id = id;
+    this.name = name || pickUniqueBotName(usedNames);
+    this.difficulty = DIFFICULTIES[difficulty] ? difficulty : "normal";
+    this.cfg = DIFFICULTIES[this.difficulty];
+    this.personality = PERSONALITIES.includes(personality) ? personality : pick(PERSONALITIES);
 
-function mentionsAsTokens(text, players) {
-  let folded = foldVietnamese(text).replace(/§/g, " ");
-  const names = new Map();
-  for (const p of players) {
-    const name = foldVietnamese(p.name);
-    if (!name || /^\d+$/.test(name)) continue;
-    names.set(name, names.has(name) ? null : p.seat);
+    // Ma trận nghi ngờ (-100: cực kỳ tin tưởng, +100: chắc chắn là Sói/Ác)
+    this.suspicion = new Map();
+    // Lưu vai trò mà người chơi khác tự nhận (Claimed Role)
+    this.claimedRoles = new Map();
+    // Kết quả soi đêm của riêng Bot (nếu Bot là Tiên Tri / Thám Tử / Sói Tiên Tri...)
+    this.knownIntel = new Map();
+    // Lịch sử hành động & phiếu bầu
+    this.voteHistory = [];
+    this.chatCooldownUntil = 0;
+    this.lastSpokenTurn = -1;
+    this.promisedVote = null; // Mục tiêu Bot đã hứa vote theo lời thuyết phục
+    this.persuadedBy = null;
   }
-  const usable = [...names.keys()].filter((name) => names.get(name) !== null)
-    .sort((a, b) => b.length - a.length);
-  if (usable.length) {
-    const at = new RegExp(`@(${usable.map(escapeRE).join("|")})(?![\\p{L}\\p{N}_])`, "gu");
-    folded = folded.replace(at, (_, name) => `§${names.get(name)}§`);
+
+  ensurePlayer(playerId) {
+    if (!playerId || playerId === this.id) return;
+    if (!this.suspicion.has(playerId)) {
+      this.suspicion.set(playerId, randInt(-8, 12));
+    }
   }
-  const seats = new Set(players.map((p) => p.seat));
-  return folded.replace(/(?<![§\p{L}\p{N}_])(?:(so|@)\s*)?(\d{1,2})(?![§\p{L}\p{N}_])/gu,
-    (full, prefix, digits, offset, input) => {
-      const seat = Number(digits);
-      const left = input.slice(0, offset);
-      if (!prefix && /\b(?:dem|ngay|luot|phut|giay|phieu)\s*$/u.test(left)) return full;
-      return seats.has(seat) ? `§${seat}§` : full;
-    });
-}
 
-export function parseIntent(text, players, senderId = null) {
-  const normalized = mentionsAsTokens(String(text ?? "").slice(0, 400), players);
-  const ids = new Map(players.map((p) => [p.seat, p.id]));
-  const idOf = (digits) => ids.get(Number(digits)) ?? null;
-  const read = (pattern, input = normalized) => [...input.matchAll(new RegExp(pattern, "gu"))];
-  const intents = new Set();
-  const addressed = new Set();
-  const facts = [];
-  const accusations = [];
-  const votes = [];
-  const inquiries = [];
-  const mentionIds = [...new Set(read(ref).map((m) => idOf(m[1])).filter(Boolean))];
-  let claim = null;
-  let fromStart = false;
-  let evidence = false;
+  adjustSuspicion(playerId, delta) {
+    if (!playerId || playerId === this.id) return;
+    this.ensurePlayer(playerId);
+    const next = clamp(this.suspicion.get(playerId) + delta * this.cfg.memoryWeight, -100, 100);
+    this.suspicion.set(playerId, next);
+  }
 
-  const clauses = normalized.match(/[^,;.!?\n]+[?]?/gu) ?? [];
-  for (const raw of clauses) {
-    const c = raw.trim();
-    const negative = /\b(?:dung|khong|chua|ko|ngung|chong)\s+(?:can\\s+)?(?:vote|treo|bo phieu)\b/u.test(c) ||
-      /\b(?:dung|khong|chua|ko)\s+can\s+(?:vote|treo|bo phieu)\b/u.test(c);
-    const question = /\?|(?:nghi sao|co phai|ai la|ai biet|noi gi)\b/u.test(c);
-    const defended = /\b(?:vo toi|khong phai soi|khong la soi|dung vote toi|dung treo toi|dung treo co toi|tin oan)\b/u.test(c) ||
-      (negative && /\b(?:toi|minh)\b/u.test(c));
-    if (defended) intents.add("DEFEND");
-    if (question) intents.add("QUERY");
+  // Ghi nhận sự kiện diễn ra trong ván đấu để suy luận dần qua từng đêm/ngày
+  observeEvent(event, context = {}) {
+    const { players = [], selfTeam = "VILLAGE" } = context;
+    for (const p of players) this.ensurePlayer(p.id);
 
-    const direct = read(`${ref}\\s+(?:oi\\b|tin (?:toi|minh)\\b|nghe (?:toi|minh)\\b|(?:hay )?vote theo\\b|nghi sao\\b)`, c);
-    for (const [, digits] of direct) {
-      const id = idOf(digits);
-      if (id) addressed.add(id);
-      if (id && question) inquiries.push(id);
-    }
-
-    if (/\b(?:tin (?:toi|minh)|nghe (?:toi|minh)|vote theo|theo phieu|ung ho (?:toi|minh))\b/u.test(c)) {
-      intents.add("PERSUADE");
-    }
-    if (/\b(?:vi|bang chung|doi phieu|mau thuan|bat nhat|hom qua|dem qua|da vote|soi|kiem tra)\b/u.test(c)) {
-      evidence = true;
-    }
-    if (!question) {
-      const m = c.match(claimPattern);
-      if (m) {
-        claim = aliases.get(m[1]);
-        fromStart ||= /\b(?:tu dau|dau van|dem dau)\b/u.test(c);
-        intents.add("CLAIM_ROLE");
-        if (claim === "villager") intents.add("DEFEND");
+    if (event.type === "INTEL" && event.data) {
+      const { kind, ids = [], value } = event.data;
+      if (kind === "inspect" && ids[0]) {
+        const isEvil = value === "EVIL" || value === "WOLF";
+        this.knownIntel.set(ids[0], isEvil ? "EVIL" : "GOOD");
+        this.suspicion.set(ids[0], isEvil ? 95 : -90);
+      } else if (kind === "true_inspect" && ids[0]) {
+        this.knownIntel.set(ids[0], value);
+      } else if (kind === "compare" && ids.length === 2) {
+        const same = Boolean(value);
+        if (same) {
+          const avg = ((this.suspicion.get(ids[0]) ?? 0) + (this.suspicion.get(ids[1]) ?? 0)) / 2;
+          this.suspicion.set(ids[0], avg);
+          this.suspicion.set(ids[1], avg);
+        } else {
+          this.adjustSuspicion(ids[0], 22);
+          this.adjustSuspicion(ids[1], 22);
+        }
+      } else if (kind === "spirit" && Array.isArray(ids)) {
+        for (const id of ids) this.adjustSuspicion(id, 28);
       }
-      if (!negative) {
-        for (const [, digits] of read(`\\b(?:vote|bo phieu(?: cho)?|treo co|treo)\\s+${ref}`, c)) {
-          const id = idOf(digits);
-          if (id) votes.push(id);
+    }
+
+    if (event.type === "DEATH" && event.data) {
+      const { id, role, team } = event.data;
+      // Kiểm tra xem những người đã vote treo cổ người này trước đó có vote nhầm Dân không
+      const recentVotes = this.voteHistory.filter((v) => v.targetId === id);
+      for (const v of recentVotes) {
+        if (team === "VILLAGE" || role === "seer" || role === "bodyguard") {
+          this.adjustSuspicion(v.voterId, 26); // Đẩy dân lên giàn treo -> tăng nghi ngờ
+        } else if (team === "WOLVES" || team === "NEUTRAL") {
+          this.adjustSuspicion(v.voterId, -24); // Bắt đúng Sói -> tăng độ tin cậy
         }
       }
-      for (const [, digits] of read(`${ref}\\s+(?:la\\s+(?:ma\\s+)?soi\\b|im\\s+the\\b|dang\\s+nghi\\b|noi doi\\b|la\\s+phe\\s+ac\\b)`, c)) {
-        const id = idOf(digits);
-        if (id) accusations.push(id);
-      }
-      for (const [, digits, result] of read(`\\b(?:soi|kiem tra)\\s+${ref}\\s+(?:ra|thay la|la|thuoc phe)\\s+([^,;.!?]+)`, c)) {
-        const id = idOf(digits);
-        if (!id) continue;
-        const word = result.trim();
-        const roleWord = word.match(roleAtStart)?.[1];
-        const exact = roleWord && !["dan", "dan thuong", "dan lang", "ma soi", "soi thuong"].includes(roleWord);
-        if (exact) facts.push({ kind: "ROLE", id, role: aliases.get(roleWord) });
-        else if (/^(?:dan|thien|tot|vo toi)\b/u.test(word)) facts.push({ kind: "SIDE", id, side: "GOOD" });
-        else if (/^(?:ma soi|soi|ac|xau)\b/u.test(word)) facts.push({ kind: "SIDE", id, side: "EVIL" });
-      }
-      for (const [, who, whom] of read(`${ref}\\s+(?:da|vua)\\s+(?:vote|bo phieu cho)\\s+${ref}`, c)) {
-        const id = idOf(who);
-        const targetId = idOf(whom);
-        if (id && targetId) facts.push({ kind: "VOTE", id, targetId });
-      }
-    }
-  }
-  const proposal = votes.find((id) => id !== senderId) ??
-    accusations.find((id) => id !== senderId) ??
-    facts.find((fact) => fact.kind === "SIDE" && fact.side === "EVIL" && fact.id !== senderId)?.id ?? null;
-  if (proposal) intents.add("ACCUSE");
-  return {
-    intents: [...intents], mentions: mentionIds, addressed: [...addressed], inquiries,
-    claim, fromStart, facts, proposal, evidence,
-  };
-}
-
-export const RANKS = Object.freeze([
-  [0, "Dân Thường Tập Sự", "easy"],
-  [1000, "Thợ Săn Bóng Đêm", "normal"],
-  [1500, "Kẻ Gác Đền", "normal"],
-  [2000, "Pháp Sư Huyết Nguyệt", "hard"],
-  [2500, "Lãnh Chúa Bóng Tối", "hard"],
-  [3000, "Thợ Săn Ác Quỷ", "hard"],
-  [3500, "Đại Tư Tế Huyền Bí", "nightmare"],
-  [4000, "Chúa Tể Ma Sói", "nightmare"],
-].map(([minRP, name, difficulty]) => Object.freeze({ minRP, name, difficulty })));
-
-export function rankFor(rp) {
-  const points = typeof rp === "number" && Number.isFinite(rp) ? Math.max(0, rp) : 0;
-  return RANKS.findLast((rank) => points >= rank.minRP);
-}
-
-export const difficultyForRank = (rp) => rankFor(rp).difficulty;
-
-const DIFFICULTIES = Object.freeze({
-  easy:     { noise: 36, evidence: 0.65, social: 1.20, threshold: 12, delay: 6500 },
-  normal:   { noise: 21, evidence: 1.00, social: 1.00, threshold: 18, delay: 5000 },
-  hard:     { noise: 10, evidence: 1.20, social: 0.86, threshold: 24, delay: 4200 },
-  nightmare:{ noise:  4, evidence: 1.45, social: 0.76, threshold: 29, delay: 3800 },
-});
-
-const STYLES = Object.freeze({
-  serious: {
-    accept: "Lập luận có cơ sở. Tôi đổi hướng điều tra.",
-    doubt: "Tôi cần đối chiếu sự kiện trước khi đổi ý.",
-    lead: "Hãy đối chiếu lượt bỏ phiếu và lời khai.",
-  },
-  aggressive: {
-    accept: "Được. Dồn phiếu vào hướng đó.",
-    doubt: "Cho tôi bằng chứng, không phải mệnh lệnh.",
-    lead: "Đừng vòng vo. Ai có bằng chứng thì đưa ra.",
-  },
-  cautious: {
-    accept: "Tôi tạm theo, nhưng sẽ đổi nếu có dữ kiện mới.",
-    doubt: "Một lời khẳng định chưa đủ. Có gì kiểm chứng được không?",
-    lead: "Tôi muốn xét cả khả năng làng đang nhầm.",
-  },
-  humorous: {
-    accept: "Tôi ghi hướng này vào sổ. Mực còn ướt, vẫn sửa được.",
-    doubt: "Sổ ghi án của tôi không có mục 'tin vì nghe hay'.",
-    lead: "Đến lượt sổ điều tra mở trang mới rồi.",
-  },
-  manipulative: {
-    accept: "Được. Tôi muốn xem ai sẽ phản đối hướng này.",
-    doubt: "Tại sao bạn muốn tôi đổi hướng ngay lúc này?",
-    lead: "Hãy để mỗi người tự giải thích lựa chọn của họ.",
-  },
-});
-
-const ROLE_EXPERTS = new Set(["seer", "apprentice", "aura", "detective", "watcher", "tracker"]);
-const POWER_TO_ATTACK = new Set([
-  "hunt", "hunt2", "strike", "poison", "jail_exec", "plant", "douse",
-  "nightmare", "silence", "hex", "cleanse", "holy", "aim",
-]);
-const PUBLIC_DAY = new Set([F.DAY_DISCUSSION, F.DAY_VOTING, F.LAST_WORDS]);
-const MAX_CHAT_MEMORY = 2000;
-
-export class AIBot {
-  constructor({ id, difficulty = "normal", personality = null, rng = Math.random } = {}) {
-    if (typeof id !== "string" || !Object.hasOwn(DIFFICULTIES, difficulty)) {
-      throw new Error("INVALID_BOT");
-    }
-    const styles = Object.keys(STYLES);
-    this.id = id;
-    this.rng = rng;
-    this.difficulty = DIFFICULTIES[difficulty];
-    this.personality = Object.hasOwn(STYLES, personality) ?
-      personality : styles[Math.floor(rng() * styles.length)];
-    this.style = STYLES[this.personality];
-    this.cursor = 0;
-    this.trust = new Map();
-    this.notes = new Map();
-    this.proposals = new Map();
-    this.claims = new Map();
-    this.memory = { events: [], chat: [], votes: new Map(), deaths: new Map() };
-    this.preference = null;
-    this.lastReply = -Infinity;
-    this.onlyOriginalRole = true;
-  }
-
-  trustOf(id) {
-    return this.trust.get(id) ?? 0;
-  }
-
-  adjust(id, amount) {
-    this.trust.set(id, clamp(this.trustOf(id) + amount));
-  }
-
-  observe(v) {
-    for (const e of v.events) {
-      if (e.seq <= this.cursor) continue;
-      this.cursor = e.seq;
-      this.memory.events.push(e);
-      const x = e.data;
-      if (e.type === "DEATH") this.memory.deaths.set(x.id, { role: x.role, night: e.night });
-      if (e.type === "REVIVED") this.memory.deaths.delete(x.id);
-      if (e.type === "ROLE_CHANGED") {
-        this.onlyOriginalRole = false;
-        this.preference = null;
-        this.notes.clear();
-      }
-      if (e.type === "VOTE_CAST") {
-        this.memory.votes.set(`${e.night}:${x.round}:${x.voterId}`, x.targetId);
-      }
-      if (e.type !== "INTEL" || !x.ids?.length) continue;
-      let side = null;
-      if (x.kind === "inspect") side = x.value;
-      if (x.kind === "true_inspect" && Object.hasOwn(ROLES, x.value)) {
-        side = ROLES[x.value].team === V ? "GOOD" : "EVIL";
-      }
-      if (x.kind === "find_seer" && x.value === "WOLF") side = "EVIL";
-      if (side) this.notes.set(x.ids[0], { side, night: e.night, kind: x.kind });
-    }
-  }
-
-  suspicion(id, v) {
-    const note = this.notes.get(id);
-    const certainty = note ? Math.max(0.25, 1 - (v.night - note.night) * 0.18) : 0;
-    const proof = note ? (note.side === "EVIL" ? 55 : -48) * certainty : 0;
-    const publicClaim = this.claims.get(id);
-    const conflicts = publicClaim?.contradicted ? 18 : 0;
-    const recentTalk = this.memory.chat.some((m) => m.from === id && m.night === v.night);
-    return proof * this.difficulty.evidence + conflicts - this.trustOf(id) * 0.5 +
-      (!recentTalk && v.night >= 2 ? 6 : 0);
-  }
-
-  receive(msg, v, now = Date.now()) {
-    this.observe(v);
-    if (!v.self?.alive || msg.from === this.id || !msg.from) return null;
-    const info = parseIntent(msg.text, v.players, msg.from);
-    this.memory.chat.push({ from: msg.from, channel: msg.channel, text: msg.text, night: v.night });
-    if (this.memory.chat.length > MAX_CHAT_MEMORY) this.memory.chat.shift();
-
-    const socialChannel = msg.channel === "village" || msg.channel === "whisper";
-    if (!socialChannel || !PUBLIC_DAY.has(v.phase) || v.self.muted) return null;
-    const canReply = now - this.lastReply >= this.difficulty.delay &&
-      (msg.channel === "whisper" || v.self.maySpeakVillage);
-    const side = v.self.faction;
-    const duplicate = info.claim && info.claim !== "villager" && info.claim === v.self.role;
-    const impossibleClaim =
-      (info.claim === "seer" ||
-        (!info.claim && this.claims.get(msg.from)?.role === "seer")) &&
-      info.facts.some((f) => f.kind === "ROLE");
-    let verified = 0;
-    let contradicted = Boolean(impossibleClaim);
-
-    for (const f of info.facts) {
-      if (f.kind === "VOTE") {
-        const saved = this.memory.votes.get(`${v.night}:${v.round}:${f.id}`);
-        if (saved === f.targetId) verified += 12;
-      } else if (f.kind === "ROLE") {
-        const dead = this.memory.deaths.get(f.id);
-        if (dead?.night === v.night && dead.role === f.role) verified += 8;
-        if (dead?.night === v.night && dead.role !== f.role) contradicted = true;
-      } else if (f.kind === "SIDE" && this.notes.get(f.id)?.side === f.side) {
-        verified += 18;
+      // Nếu người chết là Tiên Tri/Bảo Vệ thật, kẻ nào trước đó nhận trùng vai sẽ bị lộ tẩy 100%
+      for (const [claimerId, claimed] of this.claimedRoles.entries()) {
+        if (claimerId !== id && claimed === role && !["villager", "wolf"].includes(role)) {
+          this.suspicion.set(claimerId, 98);
+        }
       }
     }
 
-    if (info.claim) this.claims.set(msg.from, { role: info.claim, contradicted });
-    if (info.proposal) this.proposals.set(msg.from, { id: info.proposal, night: v.night });
-    if (verified) this.adjust(msg.from, Math.min(12, verified / 2));
-
-    const counter = duplicate && side === V && v.rules.uniqueSpecials &&
-      this.onlyOriginalRole && info.fromStart;
-    if (counter || contradicted) {
-      this.adjust(msg.from, counter ? -38 : -28);
-      this.preference = { id: msg.from, night: v.night };
-      if (!canReply) return null;
-      this.lastReply = now;
-      return {
-        text: counter
-          ? `Tôi nhận ${ROLES[v.self.role].name} từ đầu. Hai lời khai này không thể cùng đúng.`
-          : "Chi tiết đó không khớp với dữ kiện tôi có. Bạn kiểm tra lại lời khai đi.",
-        vote: v.self.canVote ? msg.from : null,
-      };
+    if (event.type === "VOTE_RESULT" && event.data?.ballots) {
+      for (const b of event.data.ballots) {
+        this.voteHistory.push({
+          round: event.data.round ?? 1,
+          voterId: b.voterId,
+          targetId: b.targetId,
+        });
+      }
     }
+  }
 
-    const directed = msg.channel === "whisper" || info.addressed.includes(this.id);
-    const proposal = this.proposals.get(msg.from);
-    const target = info.proposal ?? (directed && proposal?.night === v.night ? proposal.id : null);
-    const candidate = v.players.find((p) => p.id === target && p.alive);
-    const ally = v.self.allies.includes(target);
-    if (candidate && target !== this.id && !ally && (directed || info.intents.includes("ACCUSE"))) {
-      const strength = this.trustOf(msg.from) * 0.46 * this.difficulty.social +
-        verified * this.difficulty.evidence + this.suspicion(target, v) * 0.32 +
-        (directed ? 7 : 0) + (info.evidence ? 3 : 0) +
-        (this.rng() - 0.5) * this.difficulty.noise;
-      if (strength >= this.difficulty.threshold) {
-        this.preference = { id: target, night: v.night };
-        if (canReply) this.lastReply = now;
-        return {
-          text: canReply ? `${this.style.accept} Tôi sẽ xem xét số ${candidate.seat}.` : null,
-          vote: v.self.canVote ? target : null,
-        };
+  // Tính toán độ trễ gõ phím tự nhiên (ms) để Bot nhắn từ từ như người thật đang đọc & gõ
+  computeTypingDelay(replyText = "", urgent = false) {
+    const [minMs, maxMs] = this.cfg.thinkDelayMs;
+    const base = randInt(minMs, maxMs);
+    const readTime = clamp(replyText.length * 45, 800, 3200);
+    const total = urgent ? Math.max(2200, base * 0.65) : base + readTime;
+    return Math.round(total);
+  }
+
+  // Phân tích tin nhắn của người chơi, suy luận và trả lời câu hỏi / lời thuyết phục
+  respondToChat(message, state) {
+    const now = Date.now();
+    if (!message || message.from === this.id || message.notice) return null;
+
+    const { players = [], self, phase = "DAY_DISCUSSION" } = state;
+    if (!self?.alive || !["DAY_DISCUSSION", "DAY_VOTING", "LAST_WORDS"].includes(phase)) return null;
+
+    const text = String(message.text ?? "").trim();
+    if (!text) return null;
+    const lower = text.toLowerCase();
+
+    const sender = players.find((p) => p.id === message.from);
+    if (!sender || !sender.alive) return null;
+    this.ensurePlayer(sender.id);
+
+    // 1. Nhận diện xem người gửi có đang khai vai trò (Claim Role) không
+    const claimedRole = this.#detectClaimedRole(lower);
+    if (claimedRole) {
+      this.claimedRoles.set(sender.id, claimedRole);
+      // Nếu người gửi nhận trùng vai với chính Bot -> Bot phát hiện nói dối ngay!
+      if (self.role === claimedRole && !["villager", "wolf"].includes(claimedRole)) {
+        this.suspicion.set(sender.id, 96);
+        if (self.team === "VILLAGE") {
+          return this.#formatReply(
+            `Khoan đã @${sender.name}! Chính tôi mới là ${this.#roleLabel(claimedRole)} đây, sao bạn lại nhận vơ vai của tôi? Cả làng để ý kỹ #${sender.seat} nhé!`,
+            true
+          );
+        }
       }
     }
 
-    if (canReply && directed) {
-      this.lastReply = now;
-      if (duplicate) return { text: "Ta khai cùng một vai. Bạn nhận vai đó từ lúc nào?" };
-      if (info.intents.includes("DEFEND")) return { text: "Bạn có dữ kiện nào để cả làng kiểm chứng không?" };
-      return { text: this.style.doubt };
+    // 2. Xác định đối tượng được nhắc tới trong câu chat (nhắc tới chính Bot hay nhắc tới người thứ 3)
+    const mentionedBot = this.#isAddressingMe(lower, self);
+    const mentionedTarget = this.#findMentionedPlayer(lower, players, [this.id, sender.id]);
+
+    // Nếu người chơi đang hỏi hoặc nói chuyện trực tiếp với Bot, bỏ qua cooldown thông thường để trả lời có duyên
+    if (!mentionedBot && now < this.chatCooldownUntil) return null;
+    if (!mentionedBot && Math.random() > this.cfg.speakChance * 0.55) return null;
+
+    const senderSuspicion = this.suspicion.get(sender.id) ?? 0;
+
+    // 3. Trường hợp người chơi hỏi trực tiếp Bot (VD: "Minh Khôi nghĩ sao?", "Số 3 thấy ai khả nghi?", "Bạn vai gì?")
+    if (mentionedBot && (lower.includes("?") || /nghĩ sao|thấy sao|vai gì|là gì|ai là sói|nghi ai|vote ai/.test(lower))) {
+      this.chatCooldownUntil = now + randInt(6000, 11000);
+      return this.#answerQuestion(lower, sender, state);
+    }
+
+    // 4. Trường hợp người chơi thuyết phục Bot vote theo họ (VD: "Tin tôi đi", "Vote số 4 đi", "Số 4 là sói")
+    if (mentionedTarget && /sói|soi|vote|treo|giết|giet|nghi|khả nghi|tin tôi|tin tui|nghe tôi/.test(lower)) {
+      return this.#evaluatePersuasion(sender, mentionedTarget, claimedRole, state);
+    }
+
+    // 5. Trường hợp người chơi buộc tội chính Bot (VD: "Minh Khôi là sói", "Số 2 im thế", "Vote số 2")
+    if (mentionedBot && /sói|soi|vote|treo|nghi|im|xạo|giả/.test(lower)) {
+      this.adjustSuspicion(sender.id, 14);
+      this.chatCooldownUntil = now + randInt(5000, 9000);
+      return this.#defendSelf(sender, state);
+    }
+
+    // 6. Bình luận suy luận chủ động nếu người chơi vừa khai vai
+    if (claimedRole && Math.random() < this.cfg.speakChance) {
+      this.chatCooldownUntil = now + randInt(7000, 12000);
+      if (self.team === "WOLVES" && this.difficulty !== "easy") {
+        return this.#formatReply(
+          `@${sender.name} nhận là ${this.#roleLabel(claimedRole)} à? Nghe cũng hợp lý nhưng chưa có gì kiểm chứng, mọi người đừng vội tin 100%.`
+        );
+      }
+      if (senderSuspicion > 35) {
+        return this.#formatReply(
+          `Tôi thấy #${sender.seat} (${sender.name}) giờ mới nhận ${this.#roleLabel(claimedRole)} hơi muộn, để xem đêm nay kết quả thế nào đã.`
+        );
+      }
+      return this.#formatReply(
+        `Ghi nhận #${sender.seat} nhận ${this.#roleLabel(claimedRole)} nhé. Nếu không có ai phản bác thì tạm thời bảo vệ bạn ấy.`
+      );
+    }
+
+    return null;
+  }
+
+  // Bot chủ động mở lời suy luận vào ban ngày (không spam, chỉ nói 1-2 lần mỗi ngày sau khi suy nghĩ)
+  generateProactiveThought(state) {
+    const now = Date.now();
+    const { players = [], self, night = 1, phase = "DAY_DISCUSSION" } = state;
+    if (!self?.alive || phase !== "DAY_DISCUSSION") return null;
+    if (this.lastSpokenTurn === night || now < this.chatCooldownUntil) return null;
+    if (Math.random() > this.cfg.speakChance) return null;
+
+    this.lastSpokenTurn = night;
+    this.chatCooldownUntil = now + randInt(9000, 15000);
+
+    const aliveOthers = players.filter((p) => p.alive && p.id !== this.id);
+    if (!aliveOthers.length) return null;
+
+    // Nếu Bot là Tiên Tri thật và đã soi được Sói -> chọn thời điểm chín muồi để công bố
+    if (self.role === "seer" && self.team === "VILLAGE") {
+      for (const [targetId, res] of this.knownIntel.entries()) {
+        const target = aliveOthers.find((p) => p.id === targetId);
+        if (target && res === "EVIL") {
+          return this.#formatReply(
+            `Mọi người nghe tôi nói! Tôi là Tiên Tri, đêm qua tôi đã soi #${target.seat} (${target.name}) và ra phe Ác/Sói. Hôm nay dồn phiếu treo cổ #${target.seat} đi!`
+          );
+        }
+      }
+    }
+
+    // Sắp xếp người chơi theo mức độ nghi ngờ từ dữ liệu quan sát được
+    const ranked = [...aliveOthers].sort(
+      (a, b) => (this.suspicion.get(b.id) ?? 0) - (this.suspicion.get(a.id) ?? 0)
+    );
+    const topSuspect = ranked[0];
+    const susScore = this.suspicion.get(topSuspect.id) ?? 0;
+
+    // Nếu Bot là Sói -> giả vờ phân tích logic để đổ tội cho người ít nghi ngờ hoặc đánh lạc hướng
+    if (self.team === "WOLVES") {
+      const nonWolves = aliveOthers.filter((p) => !self.allies?.includes(p.id));
+      const scapegoat = nonWolves.length ? pick(nonWolves) : topSuspect;
+      const lines = [
+        `Đêm qua trôi qua căng thẳng thật. Tôi để ý #${scapegoat.seat} (${scapegoat.name}) có vẻ hơi né tránh thảo luận, mọi người thấy sao?`,
+        `Theo tôi hôm nay không nên bỏ phiếu bừa, nhưng cá nhân tôi đang hơi cấn thái độ của #${scapegoat.seat}.`,
+        `Ai có thông tin gì từ đêm qua thì lên tiếng sớm đi, cứ im lặng thế này dễ bị Sói dắt mũi lắm.`,
+      ];
+      return this.#formatReply(pick(lines));
+    }
+
+    if (susScore >= 25) {
+      return this.#formatReply(
+        `Từ nãy giờ tôi quan sát cách bỏ phiếu và lên tiếng thì thấy #${topSuspect.seat} (${topSuspect.name}) đang đáng nghi nhất. Bạn giải thích thử xem?`
+      );
+    }
+
+    const neutralLines = [
+      `Mọi người bình tĩnh phân tích lại diễn biến đêm qua xem ai có biểu hiện lạ không?`,
+      `Khoan hãy vội vàng vote, để nghe thêm ý kiến từ các ghế khác đã rồi quyết định cho chắc.`,
+      `Nếu có Tiên Tri hay Thám Tử nào nắm được manh mối thì có thể ra tín hiệu nhẹ cho làng biết nhé.`,
+    ];
+    return this.#formatReply(pick(neutralLines));
+  }
+
+  // Quyết định bỏ phiếu treo cổ dựa trên suy luận tích lũy & lời thuyết phục hợp lý
+  decideVote(state) {
+    const { players = [], self } = state;
+    if (!self?.alive || !self.canVote) return null;
+    if (self.forcedVote) return self.forcedVote;
+
+    const candidates = players.filter((p) => p.alive && p.id !== this.id);
+    if (!candidates.length) return null;
+
+    // Nếu đã bị người chơi thuyết phục thành công và mục tiêu vẫn còn sống
+    if (this.promisedVote && candidates.some((c) => c.id === this.promisedVote)) {
+      if (self.team !== "WOLVES" || !self.allies?.includes(this.promisedVote)) {
+        return this.promisedVote;
+      }
+    }
+
+    // Nếu là Ma Sói: tránh vote đồng đội (trừ độ khó Ác Mộng khi đồng đội sắp chết để lấy lòng tin)
+    if (self.team === "WOLVES") {
+      const nonWolves = candidates.filter((p) => !self.allies?.includes(p.id));
+      if (nonWolves.length > 0) {
+        // Ưu tiên cắn/vote những người đã nhận Tiên Tri hoặc Bảo Vệ
+        const priority = nonWolves.find((p) => ["seer", "bodyguard", "witch", "detective"].includes(this.claimedRoles.get(p.id)));
+        if (priority) return priority.id;
+        return pick(nonWolves).id;
+      }
+    }
+
+    // Phe Dân / Độc lập: chọn người có điểm nghi ngờ cao nhất
+    let best = null;
+    let bestScore = -999;
+    for (const c of candidates) {
+      const jitter = randInt(-10, 10) * (1.1 - this.cfg.memoryWeight);
+      const score = (this.suspicion.get(c.id) ?? 0) + jitter;
+      if (score > bestScore) {
+        bestScore = score;
+        best = c;
+      }
+    }
+
+    // Nếu chưa có ai đủ nghi ngờ (< 12 điểm), Bot thận trọng có thể bỏ phiếu trắng
+    if (bestScore < 12 && this.personality === "cautious") return null;
+    return best?.id ?? null;
+  }
+
+  // Quyết định dùng kỹ năng ban đêm / ban ngày
+  decideSkill(state) {
+    const { self, players = [] } = state;
+    const actions = self?.actions ?? [];
+    if (!actions.length) return null;
+
+    const action = actions[0];
+    if (!action.pools?.length) {
+      return { action: action.action, targets: [] };
+    }
+
+    const targets = [];
+    for (const pool of action.pools) {
+      const valid = pool.filter((id) => !targets.includes(id));
+      if (!valid.length) return { action: "pass", slot: action.slot };
+
+      // Sói ưu tiên cắn người tự nhận vai quan trọng hoặc người chơi tích cực
+      if (["hunt", "hunt2", "strike", "douse"].includes(action.key)) {
+        const keyTarget = valid.find((id) => ["seer", "bodyguard", "witch"].includes(this.claimedRoles.get(id)));
+        targets.push(keyTarget || pick(valid));
+      } else if (["inspect", "true_inspect", "aura", "track"].includes(action.key)) {
+        // Tiên Tri ưu tiên soi người chưa rõ phe và có nghi vấn
+        const unknown = valid.filter((id) => !this.knownIntel.has(id));
+        const poolToPick = unknown.length ? unknown : valid;
+        poolToPick.sort((a, b) => (this.suspicion.get(b) ?? 0) - (this.suspicion.get(a) ?? 0));
+        targets.push(poolToPick[0]);
+      } else if (action.key === "ward") {
+        // Bảo Vệ ưu tiên cứu người tự nhận Tiên Tri hoặc người có độ tin cậy cao nhất
+        const seerClaim = valid.find((id) => this.claimedRoles.get(id) === "seer");
+        if (seerClaim) {
+          targets.push(seerClaim);
+        } else {
+          const trusted = [...valid].sort((a, b) => (this.suspicion.get(a) ?? 0) - (this.suspicion.get(b) ?? 0));
+          targets.push(trusted[0]);
+        }
+      } else {
+        targets.push(pick(valid));
+      }
+    }
+
+    return { action: action.action, targets };
+  }
+
+  // --- CÁC HÀM PHỤ TRỢ SUY LUẬN & HỘI THOẠI ---
+
+  #detectClaimedRole(lower) {
+    if (!/(tôi là|tui là|mình là|nhận|claim|vai)/.test(lower)) return null;
+    for (const [roleId, aliases] of Object.entries(ROLE_ALIASES)) {
+      if (aliases.some((alias) => lower.includes(alias))) return roleId;
     }
     return null;
   }
 
-  plan(v) {
-    this.observe(v);
-    const me = v.self;
-    if (!me?.alive) return [];
-    const players = new Map(v.players.map((p) => [p.id, p]));
-    const noise = new Map(v.players.map((p) => [p.id, (this.rng() - 0.5) * this.difficulty.noise]));
-    const shy = this.personality === "cautious";
-    const hostile = me.faction === B || me.faction === TEAM.VAMPIRES || me.faction?.startsWith("LOVERS:");
-    const enemy = (id) => {
-      if (id === me.id || me.allies.includes(id)) return -500;
-      if (id === me.bounty) return 200;
-      const claim = this.claims.get(id)?.role;
-      return hostile ? (ROLE_EXPERTS.has(claim) ? 36 : 0) + this.trustOf(id) * 0.15 :
-        this.suspicion(id, v);
+  #isAddressingMe(lower, self) {
+    const myName = this.name.toLowerCase();
+    if (lower.includes(myName)) return true;
+    if (self?.seat && new RegExp(`(#|số\s*|so\s*)${self.seat}(\b|\D|$)`).test(lower)) return true;
+    return false;
+  }
+
+  #findMentionedPlayer(lower, players, excludeIds = []) {
+    for (const p of players) {
+      if (excludeIds.includes(p.id) || !p.alive) continue;
+      if (lower.includes(p.name.toLowerCase())) return p;
+      if (p.seat && new RegExp(`(#|số\s*|so\s*)${p.seat}(\b|\D|$)`).test(lower)) return p;
+    }
+    return null;
+  }
+
+  #evaluatePersuasion(sender, target, claimedRole, state) {
+    const { self } = state;
+    const senderSus = this.suspicion.get(sender.id) ?? 0;
+    const targetSus = this.suspicion.get(target.id) ?? 0;
+    this.chatCooldownUntil = Date.now() + randInt(5500, 10000);
+
+    // Nếu Bot biết chắc chắn mục tiêu là người tốt (đã soi ra GOOD)
+    if (this.knownIntel.get(target.id) === "GOOD" && self.team === "VILLAGE") {
+      this.adjustSuspicion(sender.id, 25);
+      return this.#formatReply(
+        `Không được đâu @${sender.name}! Tôi có cơ sở tin rằng #${target.seat} (${target.name}) không phải Sói. Sao bạn lại cố đẩy #${target.seat} lên giàn treo vậy?`
+      );
+    }
+
+    // Nếu Bot là Sói và người chơi đang kêu gọi vote đồng đội Sói của Bot
+    if (self.team === "WOLVES" && self.allies?.includes(target.id)) {
+      this.adjustSuspicion(sender.id, 15);
+      return this.#formatReply(
+        `Tôi thấy chưa đủ bằng chứng để treo #${target.seat} đâu @${sender.name}, nhỡ treo nhầm vai quan trọng thì làng thiệt lớn đấy.`
+      );
+    }
+
+    // Tính điểm thuyết phục dựa trên độ uy tín người nói, mức độ nghi ngờ mục tiêu và lý lẽ (khai vai/nêu bằng chứng)
+    const hasReason = Boolean(claimedRole) || /đêm qua|soi|phiếu|vote|mâu thuẫn|giải thích|bằng chứng/.test(sender.name);
+    const persuasionScore = (targetSus - senderSus * 0.6) + (hasReason ? 25 : 0) + randInt(-12, 18);
+
+    if (persuasionScore >= 15 * this.cfg.persuasionResist) {
+      this.promisedVote = target.id;
+      this.persuadedBy = sender.id;
+      this.adjustSuspicion(target.id, 22);
+      this.adjustSuspicion(sender.id, -8);
+      return this.#formatReply(
+        `Lập luận của @${sender.name} nghe có lý đấy. Tôi sẽ đặt niềm tin vào bạn lượt này và hướng phiếu sang #${target.seat} (${target.name})!`
+      );
+    }
+
+    return this.#formatReply(
+      `Tôi nghe ý kiến của @${sender.name} rồi, nhưng cá nhân tôi vẫn chưa thấy #${target.seat} lộ sơ hở rõ ràng. Bạn có thêm bằng chứng nào thuyết phục hơn không?`
+    );
+  }
+
+  #answerQuestion(lower, sender, state) {
+    const { players = [], self } = state;
+    const aliveOthers = players.filter((p) => p.alive && p.id !== this.id);
+
+    // Nếu bị hỏi "Bạn vai gì?"
+    if (/vai gì|là gì|chức năng/.test(lower)) {
+      if (self.team === "WOLVES") {
+        return this.#formatReply(
+          `Tôi chỉ là Dân thường thôi @${sender.name}, đang cố chắp nối dữ liệu từ đầu trận đến giờ để tìm Sói đây.`
+        );
+      }
+      if (["seer", "bodyguard", "witch", "detective"].includes(self.role) && this.difficulty !== "easy") {
+        return this.#formatReply(
+          `Chưa đến lúc công khai đâu @${sender.name}, lộ sớm đêm nay Sói cắn mất thì ai gánh làng? Cứ tập trung phân tích phiếu bầu đã.`
+        );
+      }
+      return this.#formatReply(
+        `Tôi phe Dân nhé @${sender.name}. Quan trọng là hành động và lá phiếu ban ngày chứ nói miệng ai chẳng nhận mình vô tội được.`
+      );
+    }
+
+    // Nếu bị hỏi "Nghĩ sao / Nghi ai nhất?"
+    const ranked = [...aliveOthers].sort(
+      (a, b) => (this.suspicion.get(b.id) ?? 0) - (this.suspicion.get(a.id) ?? 0)
+    );
+    const suspect = ranked[0];
+    if (suspect && (this.suspicion.get(suspect.id) ?? 0) > 15) {
+      return this.#formatReply(
+        `Nếu phải chọn ngay lúc này thì tôi đang nghi #${suspect.seat} (${suspect.name}) nhất @${sender.name}, cách #${suspect.seat} phản ứng từ đầu tới giờ khá gượng gạo.`
+      );
+    }
+    return this.#formatReply(
+      `Hiện tại dữ kiện vẫn còn khá mờ mịt @${sender.name}, tôi đang theo dõi thêm thái độ của mọi người trước khi chốt phiếu.`
+    );
+  }
+
+  #defendSelf(sender, state) {
+    const { self } = state;
+    if (self.team === "WOLVES") {
+      return this.#formatReply(
+        `Ơ hay @${sender.name}, tự nhiên quay sang đổ tội cho tôi thế? Tôi không làm gì mờ ám cả, đừng có hướng dư luận sai lệch như vậy chứ!`
+      );
+    }
+    const lines = [
+      `Bình tĩnh nào @${sender.name}, tôi phe Dân mà! Treo nhầm tôi là đêm nay Sói cười thầm đấy.`,
+      `Sao bạn lại nghi tôi thế @${sender.name}? Tôi ít nói vì đang đọc kỹ từng tin nhắn để lọc Sói chứ không phải lẩn tránh đâu.`,
+      `Nếu cả làng thực sự không tin thì tôi cũng chịu, nhưng tôi khẳng định tôi đứng về phía Dân Làng nhé @${sender.name}.`,
+    ];
+    return this.#formatReply(pick(lines));
+  }
+
+  #roleLabel(roleId) {
+    const map = {
+      seer: "Tiên Tri", bodyguard: "Bảo Vệ", witch: "Phù Thủy", hunter: "Thợ Săn",
+      detective: "Thám Tử", mayor: "Thị Trưởng", villager: "Dân Làng",
     };
-    const favor = (id) => me.allies.includes(id) || id === me.id ? 38 :
-      this.trustOf(id) - this.suspicion(id, v);
-    const choose = (pool, score) => [...pool].sort((a, b) =>
-      score(b) + noise.get(b) - score(a) - noise.get(a))[0];
+    return map[roleId] ?? roleId;
+  }
 
-    const out = [];
-    const add = (kind, data) => out.push({ kind, data: { phaseId: v.phaseId, ...data } });
-    const slots = new Map();
-    for (const a of me.actions) {
-      if (!slots.has(a.slot)) slots.set(a.slot, []);
-      slots.get(a.slot).push(a);
-    }
-
-    let firstHunt = null;
-    for (const [slot, options] of slots) {
-      const priority = (a) => {
-        if (a.key === "ignite") return 80;
-        if (a.key === "poison") return a.pools[0].some((id) => enemy(id) >= 40) ? 55 : -1;
-        if (a.key === "save") return a.pools[0].some((id) => favor(id) >= 5) ? 60 : -1;
-        if (a.key === "revive") return a.pools[0].length ? 45 : -1;
-        if (a.key === "holy") return a.pools[0].some((id) => enemy(id) >= 55) ? 50 : -1;
-        if (a.key === "cancel_trial") return me.role === "peace_flute" && enemy(v.nominee) < -15 ? 40 : -1;
-        if (a.key === "substitute") return v.nominee && me.allies.includes(v.nominee) ? 45 : -1;
-        if (a.key === "reveal") return v.phase === F.DAY_VOTING ? 35 : -1;
-        if (a.key === "double_trial" || a.key === "silver" || a.key === "hide_votes") return 25;
-        if (a.key === "force_vote") return 30;
-        if (a.key === "hunt" || a.key === "convert_pack" || a.key === "rage_pack") return 20;
-        if (a.key === "hunt2") return 18;
-        if (a.key === "aim") return 15;
-        if (a.key === "immortal") return v.night >= 2 ? 22 : -1;
-        return 10;
-      };
-      const picked = [...options].sort((a, b) => priority(b) - priority(a))[0];
-      if (!picked || priority(picked) < 0) {
-        if (v.phase === F.NIGHT && options.some((a) => a.at === v.step)) {
-          add("action", { action: "pass", slot });
-        }
-        continue;
-      }
-
-      if (picked.pools.length === 0) {
-        add("action", { action: picked.action, targets: [] });
-        continue;
-      }
-
-      const scoreFirst = (id) => {
-        if (picked.key === "ward" || picked.key === "save" || picked.key === "revive") return favor(id);
-        if (picked.key === "bond") return -Math.abs(this.suspicion(id, v));
-        if (POWER_TO_ATTACK.has(picked.key) || picked.key === "hunt2" || picked.key === "embrace") {
-          return enemy(id) - (id === firstHunt ? 500 : 0);
-        }
-        return Math.abs(this.suspicion(id, v)) + (this.notes.has(id) ? -25 : 15);
-      };
-      const first = choose(picked.pools[0], scoreFirst);
-      if (!first) continue;
-      if (picked.key === "hunt" || picked.key === "convert_pack" || picked.key === "rage_pack") {
-        firstHunt = first;
-      }
-      if (picked.pools.length === 1) {
-        add("action", { action: picked.action, targets: [first] });
-        continue;
-      }
-      const secondPool = picked.pools[1].filter((id) => id !== first);
-      const second = picked.key === "force_vote"
-        ? choose(secondPool, (id) => id === me.id || me.allies.includes(id) ? -500 : enemy(id))
-        : choose(secondPool, (id) => Math.abs(this.suspicion(id, v)));
-      if (second) add("action", { action: picked.action, targets: [first, second] });
-    }
-
-    const others = v.players.filter((p) => p.alive && p.id !== me.id && !me.allies.includes(p.id));
-    const pref = this.preference?.night === v.night ? players.get(this.preference.id) : null;
-    const focus = (pref?.alive && pref.id !== me.id && !me.allies.includes(pref.id))
-      ? pref.id
-      : choose(others.map((p) => p.id), enemy);
-
-    if (v.phase === F.DAY_DISCUSSION && me.maySpeakVillage && !me.muted) {
-      const target = players.get(focus);
-      const knownEvil = [...this.notes].find(([id, n]) => n.side === "EVIL" && players.get(id)?.alive);
-      if (knownEvil && !hostile && !shy) {
-        const suspect = players.get(knownEvil[0]);
-        add("chat", {
-          channel: "village",
-          text: `Tôi là ${ROLES[me.role].name}, đêm qua kiểm tra số ${suspect.seat} (${suspect.name}) thuộc phe Ác. Cả làng vote số ${suspect.seat}!`,
-        });
-      } else if (target && (this.suspicion(target.id, v) >= 14 || this.rng() < 0.55)) {
-        add("chat", {
-          channel: "village",
-          text: `${this.style.lead} Hiện tôi đang nghi số ${target.seat} (${target.name}).`,
-        });
-      }
-    }
-
-    if (v.phase === F.DAY_VOTING && me.canVote && !me.forcedVote) {
-      const voteTarget = focus && (hostile || this.suspicion(focus, v) >= (shy ? 10 : 4)) ? focus : null;
-      add("vote", { targetId: voteTarget });
-    }
-
-    return out;
+  #formatReply(text, urgent = false) {
+    return {
+      text,
+      delayMs: this.computeTypingDelay(text, urgent),
+    };
   }
 }
+
+export default BotBrain;

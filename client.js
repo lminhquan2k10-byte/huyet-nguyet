@@ -642,7 +642,8 @@ const intelValue=(v)=>{
 function eventText(e) {
   const d=e.data;
   switch(e.type) {
-    case "DEATH": return `${who(d.id)} · ${roleName(d.role)} · ${CAUSES[d.cause]??d.cause}${d.will?`\nDi thư: ${d.will}`:""}`;
+    case "DEATH": return `${who(d.id)} · ${roleName(d.role)} · ${CAUSES[d.cause]??d.cause}${d.will?`
+Di thư: ${d.will}`:""}`;
     case "REVIVED": return `${who(d.id)} đã trở lại.`;
     case "DAWN": return d.deaths.length?`Trời sáng: ${d.deaths.length} người tử nạn.`:"Trời sáng: không có người tử nạn.";
     case "INTEL":
@@ -655,7 +656,8 @@ function eventText(e) {
     case "LOVERS_FACTION": return "Cặp đôi đã thành phe riêng.";
     case "VOTE_RESULT": return `Phiên ${d.round}: ${d.totals.map((v)=>`${who(v.id)} (${v.count})`).join(", ")||"không phiếu"} · `+
       (d.nominee?`gọi ${who(d.nominee)} biện hộ`:"không có người bị chọn")+
-      (d.ballots?.length?`\n${d.ballots.map((v)=>`${who(v.voterId)} → ${who(v.targetId)}`).join(" · ")}`:"");
+      (d.ballots?.length?`
+${d.ballots.map((v)=>`${who(v.voterId)} → ${who(v.targetId)}`).join(" · ")}`:"");
     case "EXECUTION_RESULT": return d.executedId?`Phán quyết: ${who(d.executedId)}.`:"Không hành quyết.";
     case "ROLE_CHANGED": return `Vai mới của bạn: ${roleName(d.role)}.`;
     case "APPRENTICE_AWAKENED": return "Bạn đã kế thừa phép soi.";
